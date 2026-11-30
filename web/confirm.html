@@ -1,0 +1,159 @@
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medicine Helper - Confirm</title>
+<style>
+  body{font-family:sans-serif;padding:16px;background:#fafafa;margin:0;max-width:720px;margin:0 auto}
+  h2{margin:10px 0}
+  button{font-size:16px;padding:10px 16px;border-radius:8px;border:none;background:#1b7f3b;color:#fff}
+  button:active{background:#145c2b}
+  button.secondary{background:#777}
+  #loginBox{max-width:360px;margin:60px auto;text-align:left;padding:0 16px}
+  #loginBox input{font-size:18px;padding:12px;width:100%;box-sizing:border-box;margin-top:10px;
+                   border:1px solid #ccc;border-radius:8px}
+  #loginBox button{width:100%;margin-top:16px;padding:14px;font-size:18px}
+  #loginErr{color:#b00020;margin-top:10px;font-size:14px}
+  #status{font-size:13px;color:#888;margin:4px 0 16px}
+  .card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px;margin:12px 0}
+  .card .row{display:flex;gap:8px;margin-top:8px;align-items:center}
+  .card input[type=text]{flex:2;font-size:16px;padding:8px;border:1px solid #ccc;border-radius:6px}
+  .card input[type=number]{flex:1;font-size:16px;padding:8px;border:1px solid #ccc;border-radius:6px;
+                            width:70px}
+  .card .meta{font-size:12px;color:#999}
+  .card.needsreview{border-color:#e0a000;background:#fffaf0}
+  #empty{color:#999;text-align:center;margin-top:60px;font-size:15px}
+  #signedInAs{font-size:12px;color:#999}
+</style>
+</head>
+<body>
+
+<div id="loginBox">
+  <h2>Medicine Helper - Confirm</h2>
+  <p>Sign in with your pharmacy's login (the same one the phone scan page uses).</p>
+  <input type="email" id="email" placeholder="Email" autocomplete="username">
+  <input type="password" id="password" placeholder="Password" autocomplete="current-password">
+  <button onclick="doLogin()">Sign in</button>
+  <div id="loginErr"></div>
+</div>
+
+<div id="mainBox" style="display:none">
+<h2>Scanned medicines</h2>
+<div id="signedInAs"></div>
+<div id="status">Checking for new scans...</div>
+<div id="list"></div>
+<div id="empty" style="display:none">No scans waiting. Scan a pack on your phone to see it appear here.</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+var SUPABASE_URL = "https://dvkxstrledydlqtxwhzo.supabase.co";
+var SUPABASE_ANON_KEY = "sb_publishable_QWmaeeH1oH0f0kPjXqDQhw_MtMjQyH1";
+var supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+var POLL_MS = 3000;
+var seenIds = {};
+var firstPoll = true;
+
+function doLogin() {
+  var email = document.getElementById('email').value.trim();
+  var password = document.getElementById('password').value;
+  var errBox = document.getElementById('loginErr');
+  errBox.textContent = '';
+  supabase.auth.signInWithPassword({email: email, password: password}).then(function (res) {
+    if (res.error) {
+      errBox.textContent = res.error.message;
+      return;
+    }
+    showMain(res.data.user);
+  });
+}
+
+function showMain(user) {
+  document.getElementById('loginBox').style.display = 'none';
+  document.getElementById('mainBox').style.display = 'block';
+  document.getElementById('signedInAs').textContent = 'Signed in as ' + user.email;
+  if (window.Notification && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+  poll();
+  setInterval(poll, POLL_MS);
+}
+
+function notify(count) {
+  if (!window.Notification || Notification.permission !== 'granted') return;
+  try {
+    var n = new Notification('Medicine Helper', {
+      body: count === 1 ? 'A new scan is ready to confirm' : (count + ' new scans are ready to confirm')
+    });
+    n.onclick = function () { window.focus(); };
+  } catch (e) { /* notifications are a convenience, never fatal */ }
+}
+
+function poll() {
+  supabase.from('scans').select('id, matched_name, match_why, status, created_at')
+    .in('status', ['matched', 'needs_review'])
+    .order('created_at', {ascending: true})
+    .then(function (res) {
+      if (res.error) {
+        document.getElementById('status').textContent = 'Could not check for scans: ' + res.error.message;
+        return;
+      }
+      render(res.data || []);
+    });
+}
+
+function render(rows) {
+  var newOnes = rows.filter(function (r) { return !seenIds[r.id]; });
+  if (!firstPoll && newOnes.length) notify(newOnes.length);
+  firstPoll = false;
+  rows.forEach(function (r) { seenIds[r.id] = true; });
+
+  document.getElementById('status').textContent = rows.length
+    ? rows.length + ' waiting to confirm'
+    : 'No scans waiting';
+  document.getElementById('empty').style.display = rows.length ? 'none' : 'block';
+
+  var list = document.getElementById('list');
+  list.innerHTML = '';
+  rows.forEach(function (r) {
+    var needsReview = r.status === 'needs_review';
+    var card = document.createElement('div');
+    card.className = 'card' + (needsReview ? ' needsreview' : '');
+    var nameVal = needsReview ? '' : (r.matched_name || '');
+    card.innerHTML =
+      '<div class="meta">' + (needsReview ? "Couldn't read this pack - type the name in" : 'Matched from scan') + '</div>' +
+      '<div class="row">' +
+      '<input type="text" value="' + nameVal.replace(/"/g, '&quot;') + '" placeholder="Medicine name">' +
+      '<input type="number" value="1" min="1">' +
+      '</div>' +
+      '<div class="row">' +
+      '<button class="add">Add</button>' +
+      '<button class="secondary skip">Skip</button>' +
+      '</div>';
+    var nameInput = card.querySelector('input[type=text]');
+    var qtyInput = card.querySelector('input[type=number]');
+    card.querySelector('.add').onclick = function () { confirmRow(r.id, nameInput.value, qtyInput.value, card); };
+    card.querySelector('.skip').onclick = function () { skipRow(r.id, card); };
+    list.appendChild(card);
+  });
+}
+
+function confirmRow(scanId, name, qty, card) {
+  name = (name || '').trim();
+  if (!name) { alert('Type a medicine name first.'); return; }
+  qty = parseInt(qty, 10) || 1;
+  supabase.from('scan_items').insert({scan_id: scanId, name: name.toUpperCase(), qty: qty})
+    .then(function (res) {
+      if (res.error) { alert('Could not save: ' + res.error.message); return; }
+      return supabase.from('scans').update({status: 'done'}).eq('id', scanId);
+    })
+    .then(function () { card.remove(); });
+}
+
+function skipRow(scanId, card) {
+  supabase.from('scans').update({status: 'done'}).eq('id', scanId).then(function () { card.remove(); });
+}
+</script>
+</body>
+</html>
