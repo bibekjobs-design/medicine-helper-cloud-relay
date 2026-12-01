@@ -41,6 +41,10 @@
   #downloadBox a{display:block;background:#2457c5;color:#fff;text-decoration:none;
                   font-size:17px;padding:14px;border-radius:10px;text-align:center}
   #trialNote{font-size:12px;color:#888;text-align:center;margin-top:4px}
+  #topBar{display:flex;justify-content:space-between;align-items:center;max-width:460px;margin:0 auto}
+  #signOutBtn{width:auto;font-size:13px;padding:6px 14px;background:#777;border-radius:8px;margin-top:0}
+  #contactFooter{font-size:13px;color:#888;text-align:center;margin:22px auto 6px;max-width:460px}
+  #contactFooter a{color:#2457c5}
 </style>
 </head>
 <body>
@@ -57,12 +61,16 @@
   <input type="password" id="password" placeholder="Password" autocomplete="current-password">
   <button onclick="doLogin()">Sign in</button>
   <div id="loginErr"></div>
+  <div id="contactFooter">Need help? Contact us at <a href="mailto:groupsolutionltd@gmail.com">groupsolutionltd@gmail.com</a></div>
 </div>
 
 <!-- ================================================================================== SCAN PAGE -->
 <div id="scanBox" style="display:none">
 <h2>Scan medicines</h2>
-<div id="signedInAs"></div>
+<div id="topBar">
+  <div id="signedInAs"></div>
+  <button id="signOutBtn" onclick="doLogout()">Sign out</button>
+</div>
 <div id="accessBanner"></div>
 <div id="downloadBox">
   <a id="downloadLink" href="#" target="_blank" rel="noopener">Download Medicine Scanner (for PC)</a>
@@ -93,6 +101,7 @@
   <summary>Debug log (for troubleshooting)</summary>
   <div id="debugLog"></div>
 </details>
+<div id="contactFooter">Need help? Contact us at <a href="mailto:groupsolutionltd@gmail.com">groupsolutionltd@gmail.com</a></div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -116,6 +125,12 @@ function doLogin() {
       return;
     }
     showScanBox(res.data.user);
+  });
+}
+
+function doLogout() {
+  supabase.auth.signOut().then(function () {
+    location.reload();
   });
 }
 
