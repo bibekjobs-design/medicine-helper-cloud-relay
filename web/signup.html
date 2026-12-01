@@ -1,0 +1,117 @@
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medicine Scanner - Sign up</title>
+<style>
+  body{font-family:sans-serif;padding:16px;background:#fafafa;margin:0;max-width:720px}
+  html,body{height:100%}
+  body{display:flex;align-items:center;justify-content:center}
+  h2{margin:10px 0}
+  button{font-size:18px;padding:14px;border-radius:8px;border:none;background:#1b7f3b;color:#fff;width:100%}
+  button:active{background:#145c2b}
+  button:disabled{background:#9bbfa6}
+  #box{max-width:380px;width:100%;text-align:left;padding:24px;background:#fff;border:1px solid #ddd;
+       border-radius:12px}
+  input{font-size:16px;padding:11px;width:100%;box-sizing:border-box;margin-top:10px;
+        border:1px solid #ccc;border-radius:8px}
+  label{font-size:13px;color:#555;margin-top:14px;display:block}
+  #err{color:#b00020;margin-top:10px;font-size:14px}
+  #okMsg{color:#145c2b;margin-top:10px;font-size:15px;line-height:1.4}
+  .links{margin-top:16px;font-size:14px;text-align:center}
+  p.sub{color:#666;font-size:14px;margin-top:4px}
+</style>
+</head>
+<body>
+
+<div id="box">
+  <h2>Sign up your pharmacy</h2>
+  <p class="sub">Create your Medicine Scanner account.</p>
+
+  <div id="formArea">
+    <label for="storeName">Store name</label>
+    <input type="text" id="storeName" placeholder="e.g. City Medical Store" autocomplete="organization">
+
+    <label for="mobile">Mobile number</label>
+    <input type="tel" id="mobile" placeholder="10-digit mobile number" autocomplete="tel">
+
+    <label for="address">Store address</label>
+    <input type="text" id="address" placeholder="Full address" autocomplete="street-address">
+
+    <label for="email">Email</label>
+    <input type="email" id="email" placeholder="you@example.com" autocomplete="username">
+
+    <label for="password">Password</label>
+    <input type="password" id="password" placeholder="At least 6 characters" autocomplete="new-password">
+
+    <label for="password2">Confirm password</label>
+    <input type="password" id="password2" placeholder="Re-type password" autocomplete="new-password">
+
+    <button id="submitBtn" onclick="doSignup()" style="margin-top:20px">Sign up</button>
+    <div id="err"></div>
+  </div>
+
+  <div id="okMsg" style="display:none"></div>
+
+  <div class="links">
+    Already have an account? <a href="login.html">Sign in</a>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+var SUPABASE_URL = "https://dvkxstrledydlqtxwhzo.supabase.co";
+var SUPABASE_ANON_KEY = "sb_publishable_QWmaeeH1oH0f0kPjXqDQhw_MtMjQyH1";
+var supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+function val(id) { return document.getElementById(id).value.trim(); }
+
+function doSignup() {
+  var errBox = document.getElementById('err');
+  errBox.textContent = '';
+
+  var storeName = val('storeName');
+  var mobile = val('mobile');
+  var address = val('address');
+  var email = val('email');
+  var password = document.getElementById('password').value;
+  var password2 = document.getElementById('password2').value;
+
+  if (!storeName) { errBox.textContent = 'Enter your store name.'; return; }
+  if (!/^[0-9]{10}$/.test(mobile)) { errBox.textContent = 'Enter a valid 10-digit mobile number.'; return; }
+  if (!address) { errBox.textContent = 'Enter your store address.'; return; }
+  if (!email) { errBox.textContent = 'Enter your email address.'; return; }
+  if (password.length < 6) { errBox.textContent = 'Password must be at least 6 characters.'; return; }
+  if (password !== password2) { errBox.textContent = 'Passwords do not match.'; return; }
+
+  var btn = document.getElementById('submitBtn');
+  btn.disabled = true;
+  btn.textContent = 'Signing up...';
+
+  supabase.auth.signUp({
+    email: email,
+    password: password,
+    options: {
+      data: { store_name: storeName, mobile: mobile, address: address }
+    }
+  }).then(function (res) {
+    btn.disabled = false;
+    btn.textContent = 'Sign up';
+    if (res.error) {
+      errBox.textContent = res.error.message;
+      return;
+    }
+    document.getElementById('formArea').style.display = 'none';
+    var ok = document.getElementById('okMsg');
+    ok.style.display = 'block';
+    ok.textContent = "Almost done - we've sent a confirmation link to " + email
+      + ". Open it to activate your account, then come back and sign in.";
+  }).catch(function (err) {
+    btn.disabled = false;
+    btn.textContent = 'Sign up';
+    errBox.textContent = 'Something went wrong: ' + (err && err.message ? err.message : err);
+  });
+}
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Medicine Helper - Scan</title>
+<title>Medicine Scanner - Scan</title>
 <style>
   body{font-family:sans-serif;text-align:center;padding:16px;background:#fafafa;margin:0}
   h2{margin:10px 0}
@@ -41,8 +41,11 @@
 <!-- ===================================================================================== LOGIN -->
 <!-- Signed in once, then this page is just bookmarked on the phone - no QR code needed every time. -->
 <div id="loginBox">
-  <h2>Medicine Helper - Scan</h2>
-  <p>Sign in once with your pharmacy's login (the same one Medicine Helper on the PC uses).</p>
+  <h2>Medicine Scanner - Scan</h2>
+  <p>Sign in once with your pharmacy's login (the same one Medicine Scanner on the PC uses).</p>
+  <div id="loginLinks" style="margin-top:14px;font-size:14px;text-align:center">
+    <a href="forgot-password.html">Forgot password?</a> &middot; <a href="signup.html">New pharmacy? Sign up</a>
+  </div>
   <input type="email" id="email" placeholder="Email" autocomplete="username">
   <input type="password" id="password" placeholder="Password" autocomplete="current-password">
   <button onclick="doLogin()">Sign in</button>

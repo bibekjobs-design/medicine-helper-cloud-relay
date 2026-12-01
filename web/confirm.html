@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Medicine Helper - Confirm</title>
+<title>Medicine Scanner - Confirm</title>
 <style>
   body{font-family:sans-serif;padding:16px;background:#fafafa;margin:0;max-width:720px;margin:0 auto}
   h2{margin:10px 0}
@@ -29,7 +29,7 @@
 <body>
 
 <div id="loginBox">
-  <h2>Medicine Helper - Confirm</h2>
+  <h2>Medicine Scanner - Confirm</h2>
   <p>Sign in with your pharmacy's login (the same one the phone scan page uses).</p>
   <input type="email" id="email" placeholder="Email" autocomplete="username">
   <input type="password" id="password" placeholder="Password" autocomplete="current-password">
@@ -83,7 +83,7 @@ function showMain(user) {
 function notify(count) {
   if (!window.Notification || Notification.permission !== 'granted') return;
   try {
-    var n = new Notification('Medicine Helper', {
+    var n = new Notification('Medicine Scanner', {
       body: count === 1 ? 'A new scan is ready to confirm' : (count + ' new scans are ready to confirm')
     });
     n.onclick = function () { window.focus(); };
