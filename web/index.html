@@ -34,6 +34,13 @@
   #loginBox button{margin-top:16px}
   #loginErr{color:#b00020;margin-top:10px;font-size:14px}
   #signedInAs{font-size:12px;color:#999;margin-top:-6px}
+  #accessBanner{background:#fdecea;color:#7a0010;padding:14px;border-radius:8px;
+                 margin:10px auto;max-width:460px;font-size:14px;text-align:left;display:none}
+  #accessBanner a{color:#7a0010;font-weight:bold}
+  #downloadBox{max-width:460px;margin:14px auto;display:none}
+  #downloadBox a{display:block;background:#2457c5;color:#fff;text-decoration:none;
+                  font-size:17px;padding:14px;border-radius:10px;text-align:center}
+  #trialNote{font-size:12px;color:#888;text-align:center;margin-top:4px}
 </style>
 </head>
 <body>
@@ -56,6 +63,11 @@
 <div id="scanBox" style="display:none">
 <h2>Scan medicines</h2>
 <div id="signedInAs"></div>
+<div id="accessBanner"></div>
+<div id="downloadBox">
+  <a id="downloadLink" href="#" target="_blank" rel="noopener">Download Medicine Scanner (for PC)</a>
+  <div id="trialNote"></div>
+</div>
 <p>One pack per scan. Keep scanning - enter quantities later on the PC.</p>
 <div id="recoveryBanner"></div>
 <input type="file" accept="image/*" capture="environment" id="file" style="display:none">
@@ -112,6 +124,57 @@ function showScanBox(user) {
   document.getElementById('scanBox').style.display = 'block';
   document.getElementById('signedInAs').textContent = 'Signed in as ' + user.email;
   initScanPage();
+  checkAccess(user);
+}
+
+// ------------------------------------------------------------------ trial / subscription gating
+function fmtDate(iso) {
+  try { return new Date(iso).toLocaleDateString(); } catch (e) { return iso; }
+}
+function checkAccess(user) {
+  supabase.from('pharmacies').select('trial_ends_at,subscription_ends_at').eq('user_id', user.id).single()
+    .then(function (res) {
+      if (res.error || !res.data) { return; }
+      var now = new Date();
+      var trialEnds = res.data.trial_ends_at ? new Date(res.data.trial_ends_at) : null;
+      var subEnds = res.data.subscription_ends_at ? new Date(res.data.subscription_ends_at) : null;
+      var subActive = subEnds && subEnds > now;
+      var trialActive = !subActive && trialEnds && trialEnds > now;
+      var isActive = subActive || trialActive;
+      var banner = document.getElementById('accessBanner');
+      var mainButtons = document.getElementById('mainButtons');
+      if (!isActive) {
+        banner.style.display = 'block';
+        banner.innerHTML = 'Your ' + (subEnds ? 'subscription' : 'free trial') + ' has ended. '
+          + 'Scanning is paused until payment is received. Contact us to renew: '
+          + '<a href="mailto:groupsolutionltd@gmail.com">groupsolutionltd@gmail.com</a>';
+        if (mainButtons) { mainButtons.style.display = 'none'; }
+        document.getElementById('camWrap').style.display = 'none';
+        document.getElementById('camButtons').style.display = 'none';
+        document.getElementById('downloadBox').style.display = 'none';
+        return;
+      }
+      if (trialActive) {
+        banner.style.display = 'block';
+        banner.style.background = '#fff3cd';
+        banner.style.color = '#7a5b00';
+        banner.innerHTML = 'Free trial - active until ' + fmtDate(trialEnds) + '. To keep access after that, '
+          + 'contact <a href="mailto:groupsolutionltd@gmail.com" style="color:#7a5b00">groupsolutionltd@gmail.com</a> to pay your subscription.';
+      } else {
+        banner.style.display = 'none';
+      }
+      showDownloadOption();
+    });
+}
+function showDownloadOption() {
+  var box = document.getElementById('downloadBox');
+  var link = document.getElementById('downloadLink');
+  supabase.storage.from('installers').createSignedUrl('MedicineHelperSetup.exe', 300).then(function (res) {
+    if (res.error || !res.data) { return; }
+    link.href = res.data.signedUrl;
+    box.style.display = 'block';
+    document.getElementById('trialNote').textContent = 'Download link valid for a few minutes.';
+  });
 }
 
 // Already signed in from a previous visit (supabase-js keeps the session in localStorage) - this is

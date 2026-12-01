@@ -1,0 +1,251 @@
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medicine Scanner - Admin</title>
+<style>
+  body{font-family:sans-serif;background:#fafafa;margin:0;padding:16px}
+  h2{margin:6px 0 16px}
+  h3{margin:28px 0 10px}
+  #loginBox{max-width:360px;margin:60px auto;text-align:left}
+  #loginBox input{font-size:16px;padding:10px;width:100%;box-sizing:border-box;margin-top:10px;
+                   border:1px solid #ccc;border-radius:8px}
+  #loginBox button{margin-top:14px;font-size:16px;padding:12px;border-radius:8px;border:none;
+                    background:#2457c5;color:#fff;width:100%}
+  #loginErr{color:#b00020;margin-top:10px;font-size:14px}
+  #adminBox{display:none;max-width:900px;margin:0 auto}
+  .cards{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+  .card{background:#fff;border-radius:10px;padding:16px 20px;box-shadow:0 1px 3px rgba(0,0,0,.1);min-width:180px}
+  .card .num{font-size:26px;font-weight:bold;color:#1b7f3b}
+  .card .label{font-size:13px;color:#777;margin-top:4px}
+  input, select{font-size:15px;padding:8px;border:1px solid #ccc;border-radius:6px}
+  button{cursor:pointer}
+  table{width:100%;border-collapse:collapse;background:#fff;border-radius:8px;overflow:hidden;margin-top:10px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #eee;font-size:14px}
+  th{background:#f0f0f0;font-size:13px;color:#555}
+  .status-ok{color:#1b7f3b;font-weight:bold}
+  .status-trial{color:#b58a00;font-weight:bold}
+  .status-expired{color:#b00020;font-weight:bold}
+  .btn{background:#2457c5;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:13px}
+  .btn.grant{background:#1b7f3b}
+  .row-actions{display:flex;gap:6px;flex-wrap:wrap}
+  #searchBox{margin:10px 0}
+  #logoutBtn{float:right;background:#777;color:#fff;border:none;border-radius:6px;padding:8px 14px}
+</style>
+</head>
+<body>
+
+<div id="loginBox">
+  <h2>Medicine Scanner - Admin</h2>
+  <p>Sign in with the admin account.</p>
+  <input type="email" id="email" placeholder="Email" autocomplete="username">
+  <input type="password" id="password" placeholder="Password" autocomplete="current-password">
+  <button onclick="doLogin()">Sign in</button>
+  <div id="loginErr"></div>
+</div>
+
+<div id="adminBox">
+  <button id="logoutBtn" onclick="doLogout()">Sign out</button>
+  <h2>Admin dashboard</h2>
+
+  <div class="cards">
+    <div class="card"><div class="num" id="totalCollected">-</div><div class="label">Total collected (all time)</div></div>
+    <div class="card"><div class="num" id="activeCount">-</div><div class="label">Active pharmacies</div></div>
+    <div class="card"><div class="num" id="expiringCount">-</div><div class="label">Expiring within 7 days</div></div>
+    <div class="card"><div class="num" id="expiredCount">-</div><div class="label">Already expired</div></div>
+  </div>
+
+  <h3>Search pharmacies</h3>
+  <div id="searchBox">
+    <input type="text" id="searchTerm" placeholder="Search by mobile or email" style="width:280px">
+    <button class="btn" onclick="runSearch()">Search</button>
+    <button class="btn" style="background:#777" onclick="loadAll()">Show all</button>
+  </div>
+  <table id="pharmTable">
+    <thead><tr><th>Store</th><th>Email</th><th>Mobile</th><th>Status</th><th>Expires</th><th>Grant access</th></tr></thead>
+    <tbody id="pharmRows"></tbody>
+  </table>
+
+  <h3>To call this week (expiring or already expired)</h3>
+  <table>
+    <thead><tr><th>Store</th><th>Email</th><th>Mobile</th><th>Status</th><th>Expires</th></tr></thead>
+    <tbody id="callRows"></tbody>
+  </table>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+var SUPABASE_URL = "https://dvkxstrledydlqtxwhzo.supabase.co";
+var SUPABASE_ANON_KEY = "sb_publishable_QWmaeeH1oH0f0kPjXqDQhw_MtMjQyH1";
+var supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+var ADMIN_EMAIL = "bibekjobs@gmail.com";
+
+function doLogin() {
+  var email = document.getElementById('email').value.trim();
+  var password = document.getElementById('password').value;
+  var errBox = document.getElementById('loginErr');
+  errBox.textContent = '';
+  supabase.auth.signInWithPassword({email: email, password: password}).then(function (res) {
+    if (res.error) { errBox.textContent = res.error.message; return; }
+    if (res.data.user.email !== ADMIN_EMAIL) {
+      errBox.textContent = 'This account is not the admin account.';
+      supabase.auth.signOut();
+      return;
+    }
+    showAdmin();
+  });
+}
+function doLogout() { supabase.auth.signOut().then(function () { location.reload(); }); }
+
+supabase.auth.getSession().then(function (res) {
+  if (res.data.session && res.data.session.user.email === ADMIN_EMAIL) { showAdmin(); }
+});
+
+function showAdmin() {
+  document.getElementById('loginBox').style.display = 'none';
+  document.getElementById('adminBox').style.display = 'block';
+  loadAll();
+  loadPayments();
+}
+
+function statusOf(row) {
+  var now = new Date();
+  var sub = row.subscription_ends_at ? new Date(row.subscription_ends_at) : null;
+  var trial = row.trial_ends_at ? new Date(row.trial_ends_at) : null;
+  if (sub && sub > now) { return {label: 'Active (paid)', cls: 'status-ok', until: sub}; }
+  if (trial && trial > now) { return {label: 'Trial', cls: 'status-trial', until: trial}; }
+  var until = sub || trial || null;
+  return {label: 'Expired', cls: 'status-expired', until: until};
+}
+
+var PHARM_COLS = 'user_id,store_name,mobile,email,address,trial_ends_at,subscription_ends_at,created_at';
+
+function loadAll() {
+  supabase.from('pharmacies').select(PHARM_COLS)
+    .order('created_at', {ascending: false}).then(function (res) {
+      if (res.error) { alert(res.error.message); return; }
+      renderTable(res.data || []);
+      renderSummary(res.data || []);
+      renderCallList(res.data || []);
+    });
+}
+
+function runSearch() {
+  var term = document.getElementById('searchTerm').value.trim();
+  if (!term) { loadAll(); return; }
+  supabase.from('pharmacies').select(PHARM_COLS)
+    .or('mobile.ilike.%' + term + '%,email.ilike.%' + term + '%,store_name.ilike.%' + term + '%')
+    .then(function (res) {
+      if (res.error) { alert(res.error.message); return; }
+      renderTable(res.data || []);
+    });
+}
+
+function renderTable(rows) {
+  var tbody = document.getElementById('pharmRows');
+  tbody.innerHTML = '';
+  rows.forEach(function (row) {
+    var st = statusOf(row);
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td>' + escapeHtml(row.store_name) + '</td>'
+      + '<td>' + escapeHtml(row.email || '-') + '</td>'
+      + '<td>' + escapeHtml(row.mobile) + '</td>'
+      + '<td class="' + st.cls + '">' + st.label + '</td>'
+      + '<td>' + (st.until ? st.until.toLocaleDateString() : '-') + '</td>'
+      + '<td><div class="row-actions">'
+      + '<input type="number" min="1" value="1" style="width:50px" id="months_' + row.user_id + '"> months '
+      + '<button class="btn grant" onclick="grantAccess(\'' + row.user_id + '\')">Grant</button> '
+      + '<input type="number" min="0" step="0.01" placeholder="amount" style="width:80px" id="amount_' + row.user_id + '">'
+      + '<button class="btn" onclick="logPayment(\'' + row.user_id + '\')">Log payment</button>'
+      + '</div></td>';
+    tbody.appendChild(tr);
+  });
+}
+
+function renderCallList(rows) {
+  var tbody = document.getElementById('callRows');
+  tbody.innerHTML = '';
+  var now = new Date();
+  var soon = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
+  rows.forEach(function (row) {
+    var st = statusOf(row);
+    if (st.cls === 'status-ok' && st.until && st.until <= soon) { /* expiring soon, still show */ }
+    var isExpiring = st.until && st.until <= soon;
+    var isExpired = st.cls === 'status-expired';
+    if (!isExpiring && !isExpired) { return; }
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td>' + escapeHtml(row.store_name) + '</td>'
+      + '<td>' + escapeHtml(row.email || '-') + '</td>'
+      + '<td>' + escapeHtml(row.mobile) + '</td>'
+      + '<td class="' + st.cls + '">' + st.label + '</td>'
+      + '<td>' + (st.until ? st.until.toLocaleDateString() : '-') + '</td>';
+    tbody.appendChild(tr);
+  });
+}
+
+function renderSummary(rows) {
+  var now = new Date();
+  var soon = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
+  var active = 0, expiring = 0, expired = 0;
+  rows.forEach(function (row) {
+    var st = statusOf(row);
+    if (st.cls !== 'status-expired') {
+      active++;
+      if (st.until && st.until <= soon) { expiring++; }
+    } else {
+      expired++;
+    }
+  });
+  document.getElementById('activeCount').textContent = active;
+  document.getElementById('expiringCount').textContent = expiring;
+  document.getElementById('expiredCount').textContent = expired;
+}
+
+function loadPayments() {
+  supabase.from('payments').select('amount').then(function (res) {
+    if (res.error || !res.data) { return; }
+    var total = res.data.reduce(function (sum, p) { return sum + Number(p.amount || 0); }, 0);
+    document.getElementById('totalCollected').textContent = '₹' + total.toFixed(2);
+  });
+}
+
+function grantAccess(userId) {
+  var monthsInput = document.getElementById('months_' + userId);
+  var months = parseInt(monthsInput.value, 10) || 1;
+  supabase.from('pharmacies').select('subscription_ends_at').eq('user_id', userId).single().then(function (res) {
+    var base = new Date();
+    if (res.data && res.data.subscription_ends_at) {
+      var existing = new Date(res.data.subscription_ends_at);
+      if (existing > base) { base = existing; }
+    }
+    base.setMonth(base.getMonth() + months);
+    supabase.from('pharmacies').update({subscription_ends_at: base.toISOString()}).eq('user_id', userId)
+      .then(function (updRes) {
+        if (updRes.error) { alert(updRes.error.message); return; }
+        loadAll();
+      });
+  });
+}
+
+function logPayment(userId) {
+  var amountInput = document.getElementById('amount_' + userId);
+  var monthsInput = document.getElementById('months_' + userId);
+  var amount = parseFloat(amountInput.value);
+  var months = parseInt(monthsInput.value, 10) || 1;
+  if (!amount || amount <= 0) { alert('Enter an amount received first.'); return; }
+  supabase.from('payments').insert({pharmacy_user_id: userId, amount: amount, months_granted: months})
+    .then(function (res) {
+      if (res.error) { alert(res.error.message); return; }
+      grantAccess(userId);
+      loadPayments();
+    });
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+</script>
+</body>
+</html>
