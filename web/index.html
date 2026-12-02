@@ -240,13 +240,19 @@ renderLog();
 clientLog('page loaded');
 document.addEventListener('visibilitychange', function () { clientLog('visibility: ' + document.visibilityState); });
 window.addEventListener('pagehide', function () { clientLog('pagehide'); });
-function beep(freq, ms) {
+function beep(freq, ms, vol) {
+  // vol defaults to a loud, easy-to-hear level - a shopkeeper mid-sale with the phone on the counter
+  // needs an actually loud "got it", not a polite little blip.
   try {
     var ctx = new (window.AudioContext || window.webkitAudioContext)();
     var osc = ctx.createOscillator(), gain = ctx.createGain();
     osc.frequency.value = freq;
     osc.connect(gain); gain.connect(ctx.destination);
-    gain.gain.setValueAtTime(0.25, ctx.currentTime);
+    var g = (vol === undefined) ? 0.9 : vol;
+    gain.gain.setValueAtTime(g, ctx.currentTime);
+    // Ramp the tail down instead of cutting it dead at full volume - a hard stop at this volume
+    // makes an audible click/pop; fading out sounds like one clean, solid "beep".
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + ms / 1000);
     osc.start();
     osc.stop(ctx.currentTime + ms / 1000);
   } catch (e) { /* some browsers need a user tap before audio works - harmless if it's silent once */ }
@@ -286,7 +292,12 @@ function handleFile(fileInput, reopenCamera) {
 // The only part that really changed from the old PC-local version: instead of POSTing the photo to
 // the PC directly, it goes straight into this pharmacy's own Supabase Storage folder, then one row is
 // added to the 'scans' table so the PC (polling/subscribed in the background) knows to pick it up.
-function uploadBlob(blob, afterUpload) {
+// That's 3 sequential network round trips to Supabase (getUser, storage upload, table insert) before
+// this used to beep - on a slow/congested connection that's a very noticeable wait between tapping
+// Capture and hearing anything. `alreadyBeeped` is true for the live-camera path, which now beeps the
+// instant the photo is captured (see captureFrame) rather than waiting here - the native file-picker
+// fallback has no earlier moment to hook a beep into, so it still beeps here once the upload confirms.
+function uploadBlob(blob, afterUpload, alreadyBeeped) {
   var row = document.createElement('div');
   row.textContent = 'Uploading...';
   document.getElementById('list').prepend(row);
@@ -305,13 +316,13 @@ function uploadBlob(blob, afterUpload) {
     document.getElementById('count').textContent = scanCount + ' scanned';
     row.textContent = 'Got it - ' + scanCount + '. Reading on the PC...';
     row.className = 'ok';
-    beep(880, 120);
+    if (!alreadyBeeped) { beep(880, 180); }
     if (afterUpload) { setTimeout(afterUpload, 150); }
   }).catch(function (err) {
     clientLog('upload FAILED: ' + (err && err.message ? err.message : err));
     row.textContent = 'Upload failed - check the phone has internet';
     row.className = 'bad';
-    beep(330, 250);
+    beep(330, 300);
   });
 }
 
@@ -393,7 +404,10 @@ function captureFrame() {
       clientLog('capture failed: no blob produced');
       return;
     }
-    uploadBlob(blob, null);
+    // Beep right now, before the 3-step Supabase upload even starts - this is the moment that
+    // actually means "got it" to the shopkeeper, and it shouldn't have to wait on the network.
+    beep(880, 180);
+    uploadBlob(blob, null, true);
   }, 'image/jpeg', 0.92);
 }
 document.addEventListener('visibilitychange', function () {
