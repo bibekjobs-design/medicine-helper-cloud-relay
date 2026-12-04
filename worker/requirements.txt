@@ -1,5 +1,9 @@
-supabase==2.9.1
+pynput
 opencv-python-headless
 numpy
-requests
-google-auth
+pytesseract
+# optional, faster/better matching:
+# rapidfuzz
+# optional, only used if gcv_credentials.json is present (Google Cloud Vision reading):
+# google-auth
+# requests
