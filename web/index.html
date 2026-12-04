@@ -22,9 +22,12 @@
            border-radius:10px;overflow:hidden}
   #video{width:100%;display:block}
   #frameBox{position:absolute;border:3px solid #2ecc59;border-radius:6px;
-            box-shadow:0 0 0 2000px rgba(0,0,0,0.45);pointer-events:none}
+            box-shadow:0 0 0 2000px rgba(0,0,0,0.88);pointer-events:none}
   #frameHint{position:absolute;left:8px;right:8px;text-align:center;color:#fff;font-size:13px;
              text-shadow:0 1px 3px #000;pointer-events:none}
+  #zoomWrap{display:none;max-width:460px;margin:10px auto 0;text-align:center}
+  #zoomSlider{width:92%}
+  #zoomLabel{font-size:12px;color:#888;margin-top:2px}
   #camButtons{display:none;max-width:460px;margin:10px auto 0}
   #captureBtn{background:#2ecc59}
   #cancelCamBtn{background:#777;font-size:16px;padding:12px 18px;margin-top:8px}
@@ -90,6 +93,10 @@
   <video id="video" playsinline autoplay muted></video>
   <div id="frameBox"></div>
   <div id="frameHint">Fit the medicine's BRAND NAME inside the green box</div>
+</div>
+<div id="zoomWrap">
+  <input type="range" id="zoomSlider" min="1" max="3" step="0.1" value="1">
+  <div id="zoomLabel">Zoom</div>
 </div>
 <div id="camButtons">
   <button id="captureBtn" onclick="captureFrame()">Capture</button>
@@ -330,6 +337,51 @@ function uploadBlob(blob, afterUpload, alreadyBeeped) {
 // Over HTTPS (this page, hosted on Render) getUserMedia is a secure context, so the live in-page
 // camera with the green guide box works properly here - unlike the old plain-HTTP local version.
 var camStream = null;
+var hardwareZoomTrack = null;   // set if the phone's own camera can zoom - then the slider drives that
+                                 // directly and nothing below needs to touch the capture math at all,
+                                 // because the actual sensor feed is what's zoomed.
+var softZoomFactor = 1;         // used only when there is no hardware zoom (most phones) - see
+                                 // captureFrame(), which crops a smaller, centred slice of the full
+                                 // frame and scales it up, the digital equivalent of standing closer.
+
+function setupZoomControl(track) {
+  var wrap = document.getElementById('zoomWrap');
+  var slider = document.getElementById('zoomSlider');
+  hardwareZoomTrack = null;
+  softZoomFactor = 1;
+  var caps = (track.getCapabilities && track.getCapabilities()) || {};
+  if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+    // Real optical/hardware zoom - the browser/camera does the work, so the live preview and the
+    // captured photo are automatically both correctly zoomed with no extra math needed here.
+    hardwareZoomTrack = track;
+    slider.min = caps.zoom.min;
+    slider.max = caps.zoom.max;
+    slider.step = caps.zoom.step || 0.1;
+    slider.value = caps.zoom.min;
+    clientLog('zoom: hardware (' + caps.zoom.min + '-' + caps.zoom.max + ')');
+  } else {
+    // No hardware zoom on this phone/browser (common on iPhone, and many Android cameras too) -
+    // fall back to a digital zoom that actually changes what gets captured (see captureFrame),
+    // not just a cosmetic preview scale.
+    slider.min = 1; slider.max = 3; slider.step = 0.1; slider.value = 1;
+    clientLog('zoom: digital fallback (no hardware zoom on this camera)');
+  }
+  wrap.style.display = 'block';
+  slider.oninput = function () {
+    var z = parseFloat(slider.value);
+    if (hardwareZoomTrack) {
+      hardwareZoomTrack.applyConstraints({advanced: [{zoom: z}]}).catch(function (e) {
+        clientLog('zoom constraint failed: ' + e);
+      });
+    } else {
+      softZoomFactor = z;
+      // Visual-only: scales what's shown so the pharmacist can see the zoom while framing. The actual
+      // crop sent to Cloud Vision is computed independently in captureFrame (see the comment there) -
+      // this transform does not by itself change what gets captured.
+      document.getElementById('video').style.transform = 'scale(' + z + ')';
+    }
+  };
+}
 
 function startCamera() {
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
@@ -345,8 +397,13 @@ function startCamera() {
     .then(function (stream) {
       camStream = stream;
       var video = document.getElementById('video');
+      video.style.transform = 'scale(1)';
       video.srcObject = stream;
-      video.onloadedmetadata = function () { positionFrameBox(); };
+      video.onloadedmetadata = function () {
+        positionFrameBox();
+        var track = stream.getVideoTracks()[0];
+        if (track) { setupZoomControl(track); }
+      };
     })
     .catch(function (err) {
       clientLog('camera error: ' + err + ' - falling back to native camera');
@@ -360,8 +417,12 @@ function stopCamera() {
     camStream.getTracks().forEach(function (t) { t.stop(); });
     camStream = null;
   }
+  hardwareZoomTrack = null;
+  softZoomFactor = 1;
+  document.getElementById('video').style.transform = 'scale(1)';
   document.getElementById('camWrap').style.display = 'none';
   document.getElementById('camButtons').style.display = 'none';
+  document.getElementById('zoomWrap').style.display = 'none';
   document.getElementById('mainButtons').style.display = 'block';
 }
 
@@ -388,9 +449,23 @@ function captureFrame() {
   }
   var scaleX = video.videoWidth / video.clientWidth;
   var scaleY = video.videoHeight / video.clientHeight;
-  var sx = box.offsetLeft * scaleX, sy = box.offsetTop * scaleY;
-  var sw = box.offsetWidth * scaleX, sh = box.offsetHeight * scaleY;
-  var padX = sw * 0.08, padY = sh * 0.35;
+  // Where the green box sits on screen, in "pre-zoom" video coordinates. With hardware zoom this is a
+  // no-op (softZoomFactor stays 1, since the sensor feed itself is already zoomed). With the digital
+  // fallback, the box's screen position has to be mapped back through the inverse of the CSS scale()
+  // applied in setupZoomControl - otherwise we'd crop the un-zoomed area while the pharmacist is
+  // looking at a zoomed preview, and the two would disagree about what's "in the box".
+  var cx = video.clientWidth / 2, cy = video.clientHeight / 2;
+  var boxLeft = cx + (box.offsetLeft - cx) / softZoomFactor;
+  var boxTop = cy + (box.offsetTop - cy) / softZoomFactor;
+  var boxW = box.offsetWidth / softZoomFactor;
+  var boxH = box.offsetHeight / softZoomFactor;
+  var sx = boxLeft * scaleX, sy = boxTop * scaleY;
+  var sw = boxW * scaleX, sh = boxH * scaleY;
+  // Small safety margin only, not the ~70%-of-height the old padY used to add - that was silently
+  // grabbing text well above/below what the pharmacist actually sees as the green box (confirmed from
+  // real scans: an unrelated line like "W.H.O." above the brand name was being captured this way,
+  // which is what caused a wrong catalog match on one real scan - see matcher.py's notes on "O&O").
+  var padX = sw * 0.05, padY = sh * 0.12;
   sx = Math.max(0, sx - padX);
   sy = Math.max(0, sy - padY);
   sw = Math.min(video.videoWidth - sx, sw + 2 * padX);
