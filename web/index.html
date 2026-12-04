@@ -247,21 +247,59 @@ renderLog();
 clientLog('page loaded');
 document.addEventListener('visibilitychange', function () { clientLog('visibility: ' + document.visibilityState); });
 window.addEventListener('pagehide', function () { clientLog('pagehide'); });
+// One shared AudioContext, reused across beeps rather than a new one each time. A fresh AudioContext
+// on a phone browser very often starts "suspended" (the browser's own autoplay/power-saving guard)
+// until something explicitly resumes it - playing a tone on a still-suspended context is a real,
+// well-known cause of a beep sounding weak, clipped-at-the-start, or silent on some phones, regardless
+// of how loud the code asks for it to be.
+var _audioCtx = null;
+function _getAudioCtx() {
+  if (!_audioCtx) { _audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+  return _audioCtx;
+}
 function beep(freq, ms, vol) {
-  // vol defaults to a loud, easy-to-hear level - a shopkeeper mid-sale with the phone on the counter
-  // needs an actually loud "got it", not a polite little blip.
+  // A single clean square-wave tone, pitched HIGH (freq around 1.2-2.8kHz) and short - matching a
+  // real checkout barcode scanner's piezo buzzer, not a deep/buzzy alarm tone. Real scanners sound
+  // loud and sharp because that frequency range cuts through shop noise and small piezo buzzers are
+  // naturally bright, not because the tone itself is deep or distorted.
+  //
+  // To get genuinely louder without turning a clean tone into static, the gain is driven several
+  // times past a normal level and then caught by a DynamicsCompressor (limiter) instead of being
+  // left to clip harshly - the limiter is what lets driving it that hot raise the tone's average
+  // loudness instead of just distorting it.
   try {
-    var ctx = new (window.AudioContext || window.webkitAudioContext)();
-    var osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.frequency.value = freq;
-    osc.connect(gain); gain.connect(ctx.destination);
-    var g = (vol === undefined) ? 0.9 : vol;
-    gain.gain.setValueAtTime(g, ctx.currentTime);
-    // Ramp the tail down instead of cutting it dead at full volume - a hard stop at this volume
-    // makes an audible click/pop; fading out sounds like one clean, solid "beep".
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + ms / 1000);
-    osc.start();
-    osc.stop(ctx.currentTime + ms / 1000);
+    var ctx = _getAudioCtx();
+    var play = function () {
+      var limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.setValueAtTime(-30, ctx.currentTime);
+      limiter.knee.setValueAtTime(0, ctx.currentTime);
+      limiter.ratio.setValueAtTime(20, ctx.currentTime);
+      limiter.attack.setValueAtTime(0.001, ctx.currentTime);
+      limiter.release.setValueAtTime(0.08, ctx.currentTime);
+      limiter.connect(ctx.destination);
+
+      var gain = ctx.createGain();
+      gain.connect(limiter);
+      var g = ((vol === undefined) ? 0.5 : vol) * 10;   // driven hot - the limiter catches it
+      gain.gain.setValueAtTime(g, ctx.currentTime);
+      // Ramp the tail down instead of cutting it dead at full volume - a hard stop at this volume
+      // makes an audible click/pop; fading out sounds like one clean, solid "beep".
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + ms / 1000);
+
+      var osc = ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      osc.start();
+      osc.stop(ctx.currentTime + ms / 1000);
+    };
+    if (ctx.state === 'suspended') {
+      // Resume first, THEN schedule the tone - scheduling on a still-suspended context is exactly
+      // the "sounds weak or doesn't play" failure mode this fixes.
+      ctx.resume().then(play);
+    } else {
+      play();
+    }
   } catch (e) { /* some browsers need a user tap before audio works - harmless if it's silent once */ }
 }
 var scanCount = 0;
@@ -323,13 +361,13 @@ function uploadBlob(blob, afterUpload, alreadyBeeped) {
     document.getElementById('count').textContent = scanCount + ' scanned';
     row.textContent = 'Got it - ' + scanCount + '. Reading on the PC...';
     row.className = 'ok';
-    if (!alreadyBeeped) { beep(880, 180); }
+    if (!alreadyBeeped) { beep(1200, 350, 0.5); }
     if (afterUpload) { setTimeout(afterUpload, 150); }
   }).catch(function (err) {
     clientLog('upload FAILED: ' + (err && err.message ? err.message : err));
     row.textContent = 'Upload failed - check the phone has internet';
     row.className = 'bad';
-    beep(330, 300);
+    beep(2800, 180, 0.5);
   });
 }
 
@@ -481,7 +519,7 @@ function captureFrame() {
     }
     // Beep right now, before the 3-step Supabase upload even starts - this is the moment that
     // actually means "got it" to the shopkeeper, and it shouldn't have to wait on the network.
-    beep(880, 180);
+    beep(1200, 350, 0.5);
     uploadBlob(blob, null, true);
   }, 'image/jpeg', 0.92);
 }
