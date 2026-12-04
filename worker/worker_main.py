@@ -43,6 +43,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -54,6 +55,11 @@ import namefinder  # noqa: F401 - imported so cloud_vision's `import namefinder`
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUCKET = "pack-photos"
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "3"))
+# How many scans this one worker will read at the same time. Each scan spends almost all of its time
+# waiting on network calls (downloading the photo, then Cloud Vision), not CPU, so a small thread pool
+# gets real parallelism cheaply - it does NOT need one thread per CPU core. Keep this modest: Cloud
+# Vision has its own per-minute quota, and this process only has 512MB of RAM to work with.
+WORKER_CONCURRENCY = int(os.environ.get("WORKER_CONCURRENCY", "5"))
 GCV_PATH = os.path.join(HERE, "gcv_credentials.json")
 
 
@@ -210,6 +216,13 @@ def main():
 
     names = load_names()
     seen = set()
+    # One pool for the whole life of the process (not re-created every poll cycle) so scans keep
+    # processing in the background between polls, and a slow one never blocks the others queued
+    # behind it. handle_row already catches its own errors and always leaves the row in a finished
+    # state (matched/needs_review), so a background failure here can't leave a row stuck or crash
+    # the pool.
+    executor = ThreadPoolExecutor(max_workers=WORKER_CONCURRENCY, thread_name_prefix="scan")
+    log("processing up to %d scans at once" % WORKER_CONCURRENCY)
     while True:
         try:
             active_ids = load_active_pharmacy_ids(client)
@@ -230,8 +243,10 @@ def main():
                     # "trial ended, contact us" banner. If they do pay, the very next poll picks this
                     # same row up and processes it normally - nothing is lost by waiting.
                     continue
+                # Marked seen immediately (before the thread even starts) so the very next poll,
+                # 3 seconds later, never hands the same still-processing row to a second thread too.
                 seen.add(row["id"])
-                handle_row(client, row, names)
+                executor.submit(handle_row, client, row, names)
         except Exception as err:  # noqa - one bad poll must never kill the whole worker
             log("poll failed (will retry): %s" % err)
         time.sleep(POLL_SECONDS)
