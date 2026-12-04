@@ -190,6 +190,18 @@ def main():
             "a single pharmacy login is no longer used here, this worker now serves every store.)")
         sys.exit(1)
 
+    # Temporary diagnostic: one of these two values has a non-ASCII character in it somewhere (an
+    # invisible character that likely rode along during a copy/paste), which is why every request is
+    # failing with "'ascii' codec can't encode characters". This prints ONLY the variable name, its
+    # length, and the position + numeric codepoint of each bad character - never the character itself
+    # or any of the real value - so it is safe to show up in Render's logs.
+    for _name, _val in (("SUPABASE_URL", url), ("SUPABASE_SERVICE_ROLE_KEY", service_key)):
+        _bad = [(_i, ord(_c)) for _i, _c in enumerate(_val) if ord(_c) > 127]
+        if _bad:
+            log("DIAGNOSTIC: %s (length %d) has non-ASCII char(s) at %s" % (_name, len(_val), _bad[:5]))
+        else:
+            log("DIAGNOSTIC: %s (length %d) is clean ASCII" % (_name, len(_val)))
+
     import supabase as supabase_pkg
     # No sign-in here on purpose: the service_role key IS the credential, already full-access, with no
     # single-user session to establish. This is what lets one worker see every store's scans at once.
