@@ -22,6 +22,8 @@
                             width:70px}
   .card .meta{font-size:12px;color:#999}
   .card.needsreview{border-color:#e0a000;background:#fffaf0}
+  .card .photo{width:100%;max-height:260px;object-fit:contain;border-radius:8px;background:#eee;
+               margin-bottom:8px;display:none}
   #empty{color:#999;text-align:center;margin-top:60px;font-size:15px}
   #signedInAs{font-size:12px;color:#999}
 </style>
@@ -91,7 +93,7 @@ function notify(count) {
 }
 
 function poll() {
-  supabase.from('scans').select('id, matched_name, match_why, status, created_at')
+  supabase.from('scans').select('id, matched_name, match_why, status, created_at, photo_path')
     .in('status', ['matched', 'needs_review'])
     .order('created_at', {ascending: true})
     .then(function (res) {
@@ -122,6 +124,7 @@ function render(rows) {
     card.className = 'card' + (needsReview ? ' needsreview' : '');
     var nameVal = needsReview ? '' : (r.matched_name || '');
     card.innerHTML =
+      '<img class="photo" alt="Scanned pack">' +
       '<div class="meta">' + (needsReview ? "Couldn't read this pack - type the name in" : 'Matched from scan') + '</div>' +
       '<div class="row">' +
       '<input type="text" value="' + nameVal.replace(/"/g, '&quot;') + '" placeholder="Medicine name">' +
@@ -136,6 +139,22 @@ function render(rows) {
     card.querySelector('.add').onclick = function () { confirmRow(r.id, nameInput.value, qtyInput.value, card); };
     card.querySelector('.skip').onclick = function () { skipRow(r.id, card); };
     list.appendChild(card);
+
+    // The photo is shown so the pharmacist can actually check it against the suggested (or blank,
+    // for needs_review) name before confirming - without this, "confirm" was really just "retype
+    // blind". The bucket is private (RLS: a pharmacy can only read its own folder), so a short-lived
+    // signed URL is needed rather than a plain public link. Loaded after the card is in the DOM so a
+    // slow signed-URL fetch never blocks the rest of the list from showing up.
+    if (r.photo_path) {
+      var img = card.querySelector('.photo');
+      supabase.storage.from('pack-photos').createSignedUrl(r.photo_path, 300).then(function (res) {
+        if (res.data && res.data.signedUrl) {
+          img.src = res.data.signedUrl;
+          img.style.display = 'block';
+        }
+        // On error, the img just stays hidden - the name box still works without the photo.
+      });
+    }
   });
 }
 

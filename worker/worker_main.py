@@ -186,6 +186,34 @@ def handle_row(client, row, names):
         client.table("scans").update({"status": "needs_review"}).eq("id", row_id).execute()
 
 
+def cleanup_done_photos(client):
+    """Delete photos for scans a human has already resolved (status='done', set by confirm.html's
+    Add/Skip buttons once the pharmacist has seen and acted on the photo there). Once that happens the
+    photo has no further purpose - the matched/typed name is already saved as text - so there is no
+    reason to keep paying storage for it. Runs every poll cycle; normally a cheap no-op (0 rows) once
+    the backlog is clear. `photo_path` is set to NULL after a successful delete so a row is never
+    retried here again, and so this cleanup pass itself stays cheap as the scans table grows (the
+    WHERE clause only ever matches rows that still have cleanup work left to do)."""
+    try:
+        rows = (
+            client.table("scans")
+            .select("id, photo_path")
+            .eq("status", "done")
+            .not_.is_("photo_path", "null")
+            .limit(100)
+            .execute()
+        ).data
+    except Exception as err:  # noqa - cleanup must never take down the main poll loop
+        log("could not check for done-scan photos to clean up (%s)" % err)
+        return
+    for row in rows:
+        try:
+            client.storage.from_(BUCKET).remove([row["photo_path"]])
+            client.table("scans").update({"photo_path": None}).eq("id", row["id"]).execute()
+        except Exception as err:  # noqa - one bad cleanup must never stop the others or the poll loop
+            log("scan %s: could not delete photo during cleanup (%s)" % (row["id"], err))
+
+
 def main():
     write_gcv_credentials()
     url = os.environ.get("SUPABASE_URL")
@@ -247,6 +275,7 @@ def main():
                 # 3 seconds later, never hands the same still-processing row to a second thread too.
                 seen.add(row["id"])
                 executor.submit(handle_row, client, row, names)
+            cleanup_done_photos(client)
         except Exception as err:  # noqa - one bad poll must never kill the whole worker
             log("poll failed (will retry): %s" % err)
         time.sleep(POLL_SECONDS)
