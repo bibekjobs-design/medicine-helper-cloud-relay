@@ -23,6 +23,15 @@
   #video{width:100%;display:block}
   #frameBox{position:absolute;border:3px solid #2ecc59;border-radius:6px;
             box-shadow:0 0 0 2000px rgba(0,0,0,0.88);pointer-events:none}
+  /* Aim this at the medicine's BRAND NAME specifically (not the composition/dosage text) - whichever
+     text sits on this line is what the PC trusts first when picking the medicine name, ahead of its
+     own "biggest print" guess. It's drawn centred top-to-bottom in the green box on purpose: that
+     position is what cloud_scan_server.py / helper.py assume when checking which OCR text lines up
+     with it (see RED_LINE_Y_FRACTION in helper.py) - this line is never part of the actual captured
+     photo (captureFrame only ever draws the camera's own pixels to canvas), so moving it, or framing
+     imperfectly, never affects how well the text itself gets read - only which line gets picked first. */
+  #redLine{position:absolute;left:0;right:0;top:50%;height:2px;background:#e23b3b;
+           transform:translateY(-50%);pointer-events:none}
   #frameHint{position:absolute;left:8px;right:8px;text-align:center;color:#fff;font-size:13px;
              text-shadow:0 1px 3px #000;pointer-events:none}
   #zoomWrap{display:none;max-width:460px;margin:10px auto 0;text-align:center}
@@ -91,8 +100,8 @@
 </div>
 <div id="camWrap">
   <video id="video" playsinline autoplay muted></video>
-  <div id="frameBox"></div>
-  <div id="frameHint">Fit the medicine's BRAND NAME inside the green box</div>
+  <div id="frameBox"><div id="redLine"></div></div>
+  <div id="frameHint">Line up the BRAND NAME with the red line</div>
 </div>
 <div id="zoomWrap">
   <input type="range" id="zoomSlider" min="1" max="3" step="0.1" value="1">
@@ -112,11 +121,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<!-- Free, on-phone OCR pre-check (see localMatch below) - tried BEFORE paying for a Google Cloud
-     Vision call. Loaded from a CDN like supabase-js above; if it fails to load (offline, blocked),
-     localMatch below simply never becomes ready and every scan just falls back to today's behaviour:
-     uploaded as 'pending' for the PC/worker's own Cloud Vision pass, exactly as before this existed. -->
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 // ---------------------------------------------------------------------------------- Supabase setup
 // Filled in once, after creating the Supabase project (see cloud_relay/README.md). The anon key is
@@ -125,135 +129,6 @@
 var SUPABASE_URL = "https://dvkxstrledydlqtxwhzo.supabase.co";
 var SUPABASE_ANON_KEY = "sb_publishable_QWmaeeH1oH0f0kPjXqDQhw_MtMjQyH1";
 var supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-// ----------------------------------------------------------------------- free on-phone OCR pre-check
-// Goal: most scans never need to cost anything. Before a photo goes anywhere, Tesseract.js reads it
-// right here in the browser (free, no network) and checks the text against the medicine list below -
-// a JavaScript port of worker/matcher.py's own word-matching, same 0.8 "confident" cutoff it already
-// uses. A confident hit skips Google Cloud Vision entirely (see uploadBlob) - the worker only ever
-// spends a Vision call on a scan that arrives as 'pending', so one that arrives already 'matched' here
-// is invisible to it. Anything not confident falls straight back to exactly today's behaviour - the
-// accurate, paid path is never weakened, only skipped when it isn't needed.
-var localNames = null;          // null until medicines.csv has loaded; localMatch no-ops until then
-var localNamesLoading = false;
-
-function loadLocalNames() {
-  if (localNames !== null || localNamesLoading) { return; }
-  localNamesLoading = true;
-  // Fetched in the background on page load, not on the critical path of a scan - a slow or failed
-  // fetch (first visit on bad mobile data, offline, CDN hiccup) just means localNames stays null and
-  // every scan in the meantime uses today's upload-then-Vision path, same as before this existed.
-  fetch('medicines.csv').then(function (res) { return res.text(); }).then(function (text) {
-    var lines = text.split(/\r?\n/);
-    var out = [];
-    var seen = {};
-    for (var i = 0; i < lines.length; i++) {
-      var raw = lines[i].split(',')[0];           // first column only, same shape as matcher.load_names
-      if (!raw) { continue; }
-      var name = raw.toUpperCase().replace(/^"|"$/g, '').trim().replace(/\s+/g, ' ');
-      if (i === 0 && name === 'NAME') { continue; }  // header row
-      if (name && !seen[name]) { seen[name] = true; out.push(name); }
-    }
-    localNames = out;
-    clientLog('local medicine list loaded: ' + out.length + ' names');
-  }).catch(function (err) {
-    clientLog('local medicine list failed to load (will use Cloud Vision for every scan): ' + err);
-    localNamesLoading = false;   // allow a retry on the next scan attempt
-  });
-}
-
-// Port of matcher.py's split_tokens: 'Dolo650 tab.' -> ['DOLO','650','TAB'], a number glued onto a
-// word split apart so 'PAN40' and 'PAN 40' end up as the same tokens.
-function splitTokens(text) {
-  var out = [];
-  var chunks = String(text).toUpperCase().match(/[A-Z0-9|]+/g) || [];
-  for (var i = 0; i < chunks.length; i++) {
-    var chunk = chunks[i];
-    var m = chunk.match(/^([A-Z|]{2,})([0-9]+)$/) || chunk.match(/^([0-9]+)([A-Z|]{2,})$/);
-    if (m) { out.push(m[1], m[2]); } else { out.push(chunk); }
-  }
-  return out;
-}
-
-// Plain Levenshtein-distance similarity (0..1), the same shape of score as matcher.py's difflib ratio -
-// not byte-identical to Python's algorithm, but close enough for this free pre-filter, since anything
-// it isn't confident about just falls through to the real (and accurate) Cloud Vision check anyway.
-function wordSimilarity(a, b) {
-  if (a === b) { return 1; }
-  var la = a.length, lb = b.length;
-  if (!la || !lb) { return 0; }
-  var prev = [];
-  for (var j = 0; j <= lb; j++) { prev[j] = j; }
-  for (var i = 1; i <= la; i++) {
-    var cur = [i];
-    for (var j2 = 1; j2 <= lb; j2++) {
-      var cost = a[i - 1] === b[j2 - 1] ? 0 : 1;
-      cur[j2] = Math.min(prev[j2] + 1, cur[j2 - 1] + 1, prev[j2 - 1] + cost);
-    }
-    prev = cur;
-  }
-  var dist = prev[lb];
-  return 1 - dist / Math.max(la, lb);
-}
-
-var MIN_WORD_SIMILARITY = 0.6;
-
-function scoreName(nameParts, tokens) {
-  if (!nameParts.length) { return 0; }
-  var total = 0, got = 0;
-  for (var i = 0; i < nameParts.length; i++) {
-    var part = nameParts[i];
-    var isDigit = /^[0-9]+$/.test(part);
-    var weight = isDigit ? 1.0 : Math.min(part.length, 8) / 4.0;
-    total += weight;
-    var best = 0;
-    for (var j = 0; j < tokens.length; j++) {
-      var tok = tokens[j];
-      var sim;
-      if (isDigit) {
-        sim = (tok === part) ? 1 : 0;
-      } else {
-        sim = wordSimilarity(part, tok);
-        if (sim < MIN_WORD_SIMILARITY) { sim = 0; }
-      }
-      if (sim > best) { best = sim; }
-    }
-    got += weight * best;
-  }
-  return total > 0 ? got / total : 0;
-}
-
-// Returns {name, score} for the single best match in `names` (score >= 0.8), or null if nothing in the
-// local list is a confident match for this OCR text - mirrors matcher.py's match()/0.8 cutoff.
-function bestLocalMatch(ocrText, names) {
-  var tokens = splitTokens(ocrText);
-  if (!tokens.length) { return null; }
-  var best = null, bestScore = 0;
-  for (var i = 0; i < names.length; i++) {
-    var parts = splitTokens(names[i]);
-    var score = scoreName(parts, tokens);
-    if (score > bestScore) { best = names[i]; bestScore = score; }
-  }
-  return (best && bestScore >= 0.8) ? {name: best, score: bestScore} : null;
-}
-
-// Runs Tesseract.js on the photo and checks the result against the local list. Always resolves (never
-// rejects) with either {name, score} on a confident hit, or null - null covers every "couldn't do the
-// free check" case (list not loaded yet, Tesseract.js failed to load, OCR error, no confident match) so
-// the caller (uploadBlob) can treat them all the same way: fall back to the normal paid path.
-function tryLocalMatch(blob) {
-  if (!localNames) { return Promise.resolve(null); }
-  if (typeof Tesseract === 'undefined') { return Promise.resolve(null); }
-  return Tesseract.recognize(blob, 'eng').then(function (result) {
-    var text = (result && result.data && result.data.text) || '';
-    if (!text.trim()) { return null; }
-    return bestLocalMatch(text, localNames);
-  }).catch(function (err) {
-    clientLog('local OCR check failed (using Cloud Vision instead): ' + err);
-    return null;
-  });
-}
-loadLocalNames();
 
 function doLogin() {
   var email = document.getElementById('email').value.trim();
@@ -468,58 +343,41 @@ function handleFile(fileInput, reopenCamera) {
   uploadBlob(f, reopenCamera ? function () { tap('file'); } : null);
 }
 
-// The only part that really changed from the old PC-local version: instead of POSTing the photo to
-// the PC directly, it goes straight into this pharmacy's own Supabase Storage folder, then one row is
-// added to the 'scans' table so the PC (polling/subscribed in the background) knows to pick it up.
-// That's 3 sequential network round trips to Supabase (getUser, storage upload, table insert) before
-// this used to beep - on a slow/congested connection that's a very noticeable wait between tapping
-// Capture and hearing anything. `alreadyBeeped` is true for the live-camera path, which now beeps the
-// instant the photo is captured (see captureFrame) rather than waiting here - the native file-picker
-// fallback has no earlier moment to hook a beep into, so it still beeps here once the upload confirms.
+// Instead of POSTing the photo to the PC directly, it goes straight into this pharmacy's own Supabase
+// Storage folder, then one row is added to the 'scans' table so the PC (watching in the background -
+// instantly via Realtime, or within a fraction of a second via its own poll either way) knows to pick
+// it up. No OCR happens here on the phone at all any more - the free "is this confident enough to skip
+// paying for Cloud Vision" check now runs on the PC instead (see cloud_scan_server.py's _read_pack),
+// using its own offline Tesseract reader, so this upload is never blocked waiting on it. `alreadyBeeped`
+// is true for the live-camera path, which beeps the instant the photo is captured (see captureFrame)
+// rather than waiting here - the native file-picker fallback has no earlier moment to hook a beep into,
+// so it still beeps here once the upload confirms.
 function uploadBlob(blob, afterUpload, alreadyBeeped) {
   var row = document.createElement('div');
   row.textContent = 'Uploading...';
   document.getElementById('list').prepend(row);
   clientLog('upload starting: ' + blob.size + ' bytes');
-  // Free local check first (see tryLocalMatch, above) - this never delays the upload beyond what the
-  // free OCR pass itself takes, and NEVER blocks it: on any problem at all it resolves to null and the
-  // row below is inserted exactly as it always was, going to the PC/worker for a normal Cloud Vision
-  // read. Only a confident hit changes anything, and all it changes is the row's starting status.
-  tryLocalMatch(blob).then(function (localHit) {
-    supabase.auth.getUser().then(function (userRes) {
-      var userId = userRes.data.user.id;
-      var path = userId + '/' + Date.now() + '_' + (++scanCount) + '.jpg';
-      return supabase.storage.from('pack-photos').upload(path, blob, {contentType: 'image/jpeg'})
-        .then(function (uploadRes) {
-          if (uploadRes.error) { throw uploadRes.error; }
-          var scanRow = {photo_path: path};
-          if (localHit) {
-            // Confident free match - the worker only ever picks up rows left 'pending', so one that
-            // arrives already 'matched' is invisible to it: no Cloud Vision call, no cost, for this
-            // scan. The photo still uploads so confirm.html can still show it like any other scan.
-            scanRow.status = 'matched';
-            scanRow.matched_name = localHit.name;
-            scanRow.match_why = 'local';
-            clientLog('local match: ' + localHit.name + ' (score ' + localHit.score.toFixed(2) + ')');
-          }
-          return supabase.from('scans').insert(scanRow);
-        });
-    }).then(function (insertRes) {
-      if (insertRes.error) { throw insertRes.error; }
-      clientLog('upload + queue ok: ' + scanCount);
-      document.getElementById('count').textContent = scanCount + ' scanned';
-      row.textContent = localHit
-        ? ('Got it - ' + scanCount + '. Matched: ' + localHit.name)
-        : ('Got it - ' + scanCount + '. Reading on the PC...');
-      row.className = 'ok';
-      if (!alreadyBeeped) { beep(1200, 350, 0.5); }
-      if (afterUpload) { setTimeout(afterUpload, 150); }
-    }).catch(function (err) {
-      clientLog('upload FAILED: ' + (err && err.message ? err.message : err));
-      row.textContent = 'Upload failed - check the phone has internet';
-      row.className = 'bad';
-      beep(2800, 180, 0.5);
-    });
+  supabase.auth.getUser().then(function (userRes) {
+    var userId = userRes.data.user.id;
+    var path = userId + '/' + Date.now() + '_' + (++scanCount) + '.jpg';
+    return supabase.storage.from('pack-photos').upload(path, blob, {contentType: 'image/jpeg'})
+      .then(function (uploadRes) {
+        if (uploadRes.error) { throw uploadRes.error; }
+        return supabase.from('scans').insert({photo_path: path});
+      });
+  }).then(function (insertRes) {
+    if (insertRes.error) { throw insertRes.error; }
+    clientLog('upload + queue ok: ' + scanCount);
+    document.getElementById('count').textContent = scanCount + ' scanned';
+    row.textContent = 'Got it - ' + scanCount + '. Reading on the PC...';
+    row.className = 'ok';
+    if (!alreadyBeeped) { beep(1200, 350, 0.5); }
+    if (afterUpload) { setTimeout(afterUpload, 150); }
+  }).catch(function (err) {
+    clientLog('upload FAILED: ' + (err && err.message ? err.message : err));
+    row.textContent = 'Upload failed - check the phone has internet';
+    row.className = 'bad';
+    beep(2800, 180, 0.5);
   });
 }
 
