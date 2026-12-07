@@ -7,7 +7,7 @@ list, and write the result back into the "scans" row for the PC confirm page to 
 
 Nothing here needs a camera, a GUI, Tesseract, or any local file on a pharmacy's computer - it only
 needs the few Python modules copied in next to this file (common.py, namefinder.py, matcher.py,
-ocr_reader.py, cloud_vision.py) plus medicines.csv/common_medicines.csv for name matching.
+ocr_reader.py, cloud_vision.py) plus medicines.csv for name matching.
 
 THIS IS ONE SHARED WORKER FOR EVERY STORE, not one-per-pharmacy. Earlier versions of this file signed
 in as a single, fixed pharmacy (PHARMACY_EMAIL/PHARMACY_PASSWORD), which only ever processed that one
@@ -100,11 +100,9 @@ def load_names():
 def build_candidates(words, boxes, size, finger, names):
     out = [(p["text"], None, p["why"]) for p in namefinder.pick_names(boxes, size, finger)]
     if names and words:
-        common = matcher._common_names()
-        pool = list(common)
-        listed = [(n, s, "list") for n, s in matcher.match(words, pool, top=3) if s >= 0.8] if pool else []
-        if not listed:
-            listed = [(n, s, "list") for n, s in matcher.match(words, names, top=3) if s >= 0.8]
+        # common_medicines.csv (the small curated list) was retired - matching now goes straight
+        # against the full medicines.csv, same as it always did as the fallback before.
+        listed = [(n, s, "list") for n, s in matcher.match(words, names, top=3) if s >= 0.8]
         if listed:
             out = listed + out
     return out

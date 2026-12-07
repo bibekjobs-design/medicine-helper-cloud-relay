@@ -138,30 +138,22 @@ def match(ocr_words, names, top=3):
     return scored[:top]
 
 
-_COMMON_NAMES = None
-
-
-def _common_names():
-    """Your original, curated medicine names (e.g. DOLO 650) - loaded once and cached, so everyday
-    names are never buried under obscure matches from the much bigger bulk-imported medicines.csv."""
-    global _COMMON_NAMES
-    if _COMMON_NAMES is None:
-        import os
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "common_medicines.csv")
-        _COMMON_NAMES = set(load_names(path)) if os.path.exists(path) else set()
-    return _COMMON_NAMES
+def canonical_name(name):
+    """Case/spacing-insensitive form of a name, for duplicate checks ('Dolo650', 'DOLO 650' and
+    'dolo  650' all become 'DOLO 650'). Reuses split_tokens so a number glued onto a word still lines
+    up with the same name written with a space."""
+    return " ".join(split_tokens(name))
 
 
 def search_text(query, names, limit=8):
     """Plain type-ahead: every typed word must be inside the name (manual fallback).
 
-    Common/curated names come first, so an everyday name like DOLO 650 is never buried under an
-    obscure bulk-list match that happens to sort earlier alphabetically.
+    Shorter names (and names starting with the first typed word) come first, so a plain everyday name
+    isn't buried under a longer, more obscure match that happens to sort earlier alphabetically.
     """
     words = query.upper().split()
     if not words:
         return []
-    common = _common_names()
     hits = [n for n in names if all(w in n for w in words)]
-    hits.sort(key=lambda n: (n not in common, not n.startswith(words[0]), n))
+    hits.sort(key=lambda n: (not n.startswith(words[0]), len(n), n))
     return hits[:limit]
